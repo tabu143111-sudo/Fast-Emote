@@ -54,8 +54,30 @@ jobs:
             if [ -z "${!v}" ]; then echo "::error::The GitHub secret $v is missing (repository Settings -> Secrets and variables -> Actions)."; exit 1; fi
           done
 
+      - name: Find the project folder
+        # The Gradle project (settings.gradle.kts) may sit in the repository root or in a sub-folder.
+        run: |
+          S="$(find . -maxdepth 4 -name settings.gradle.kts -not -path './.git/*' | head -1)"
+          if [ -z "$S" ]; then
+            # Only a .zip of the project was uploaded: unpack it here.
+            Z="$(ls ./*.zip 2>/dev/null | sort | tail -1)"
+            if [ -n "$Z" ]; then
+              echo "Unpacking $Z"
+              mkdir -p _src && unzip -q -o "$Z" -d _src
+              S="$(find _src -maxdepth 4 -name settings.gradle.kts | head -1)"
+            fi
+          fi
+          if [ -z "$S" ]; then
+            echo "::error::settings.gradle.kts was not found in the repository. Upload the project (or its .zip) to the repository root."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$S")" >> "$GITHUB_ENV"
+          echo "Project folder: $(dirname "$S")"
+
       - name: Build the release APK (unsigned)
-        run: gradle --no-daemon :app:assembleRelease
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon :app:assembleRelease
 
       - name: Align and sign the APK
         env:
@@ -68,7 +90,7 @@ jobs:
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           echo "build-tools: $BT"
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          UNSIGNED="$(ls app/build/outputs/apk/release/*.apk | head -1)"
+          UNSIGNED="$(ls "$PROJECT_DIR"/app/build/outputs/apk/release/*.apk | head -1)"
           "$BT/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
           NAME="FastEmoteFreeFire-${{ github.event.inputs.tag || github.ref_name }}.apk"
           NAME="${NAME//\//-}"
